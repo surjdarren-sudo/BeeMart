@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Register Akun - BeeMart</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="auth-wrapper">
+        <div class="auth-card">
+            <h2>Register Akun</h2>
+            <form id="registerForm">
+                <div class="form-group">
+                    <label for="username">Username</label>
+                    <input type="text" id="username" class="form-control">
+                </div>
+                <div class="form-group">
+                    <label for="fullName">Full Name</label>
+                    <input type="text" id="fullName" class="form-control">
+                </div>
+                <div class="form-group">
+                    <label for="password">Password</label>
+                    <input type="password" id="password" class="form-control">
+                </div>
+                <div class="form-group">
+                    <label for="rePassword">Re-Password</label>
+                    <input type="password" id="rePassword" class="form-control">
+                </div>
+                <div class="form-group">
+                    <label for="role">Role</label>
+                    <select id="role" class="form-control">
+                        <option value="Cashier">Kasir</option>
+                        <option value="Admin">Admin</option>
+                    </select>
+                </div>
+                <button type="submit" class="btn btn-primary btn-block">Daftar</button>
+            </form>
+            <div class="auth-link">
+                <a href="login.html">Sudah punya akun? Login</a>
+            </div>
+        </div>
+    </div>
+
+    <script src="js/config.js"></script>
+    <script>
+        document.getElementById("registerForm").addEventListener("submit", async (e) => {
+            e.preventDefault();
+
+            const username = document.getElementById("username").value.trim();
+            const fullName = document.getElementById("fullName").value.trim();
+            const password = document.getElementById("password").value;
+            const rePassword = document.getElementById("rePassword").value;
+            const role = document.getElementById("role").value;
+
+            if (!username || !fullName || !password || !rePassword) {
+                alert("Semua kolom wajib diisi!");
+                return;
+            }
+
+            if (password !== rePassword) {
+                alert("Password dan Re-Password tidak cocok!");
+                return;
+            }
+
+            try {
+                const res = await fetch(`${API_BASE}/auth/register`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ username, fullName, password, rePassword, role })
+                });
+
+                const data = await res.json();
+
+                if (!res.ok) {
+                    alert(data.message || "Registrasi gagal, silakan coba lagi");
+                    return;
+                }
+
+                alert("Registrasi berhasil! Silakan login");
+                window.location.href = "login.html";
+            } catch (err) {
+                console.error("Register error:", err);
+                alert("Gagal terhubung ke server");
+            }
+        });
+    </script>
+</body>
+</html>

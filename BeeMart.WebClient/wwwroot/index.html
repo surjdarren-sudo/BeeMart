@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BeeMart Point of Sale</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    
+    <div class="navbar">
+        <h1>BeeMart</h1>
+        <div class="navbar-right">
+            <span id="headerSessionInfo"></span>
+            <button class="btn-logout" onclick="logout()">Logout</button>
+        </div>
+    </div>
+
+    <div class="main-container">
+        <div class="tabs">
+            <button id="btnTabNew" class="tab-btn active" onclick="switchTab('new')">New Transaction</button>
+            <button id="btnTabHistory" class="tab-btn" onclick="switchTab('history')">History Transaction</button>
+        </div>
+
+        <div id="sectionNewTransaction">
+            <div class="invoice-banner">
+                Invoice No: <span id="invoiceNoText">Loading...</span>
+            </div>
+
+            <div class="form-group">
+                <span class="search-label">Cari Barang (Ketik: Apel / Susu, lalu tekan Enter)</span>
+                <input type="text" id="searchInput" class="form-control" placeholder="Ketik nama barang...">
+            </div>
+
+            <div id="searchTableContainer" style="display: none;">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Nama Barang</th>
+                            <th>Berat</th>
+                            <th>Stock</th>
+                            <th>Harga</th>
+                            <th>Diskon</th>
+                            <th class="text-center">Aksi</th>
+                        </tr>
+                    </thead>
+                    <tbody id="searchTableBody"></tbody>
+                </table>
+            </div>
+
+            <div id="selectedProductDialog" class="selected-product-box" style="display: none;">
+                <span class="selected-product-title">Barang Terpilih: <span id="dialogProductName"></span></span>
+                <div class="selected-product-row">
+                    <div>
+                        Harga Satuan:<br>
+                        <strong id="dialogProductPrice"></strong>
+                    </div>
+                    <div>
+                        Sisa Stock:<br>
+                        <strong id="dialogProductStock"></strong>
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <span>Qty:</span>
+                        <input type="number" id="dialogQty" class="form-control" style="width: 85px;" min="1" value="1">
+                    </div>
+                    <button type="button" class="btn btn-primary" onclick="addSelectedToCart()">Masukkan ke Keranjang</button>
+                </div>
+            </div>
+
+            <div class="section-title">Daftar Belanjaan</div>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Nama Barang</th>
+                        <th>Harga</th>
+                        <th>Diskon</th>
+                        <th>Qty</th>
+                        <th>Subtotal</th>
+                        <th class="text-center">Aksi</th>
+                    </tr>
+                </thead>
+                <tbody id="cartTableBody"></tbody>
+            </table>
+
+            <div class="total-section">
+                <div class="total-text">Total: <span id="grandTotalText">Rp 0</span></div>
+                <div class="payment-row">
+                    <strong>Metode Pembayaran:</strong>
+                    <select id="paymentMethodDropdown" class="form-control" style="width: 170px;"></select>
+                </div>
+            </div>
+
+            <button type="button" class="btn btn-primary btn-block" onclick="submitTransaction()">Submit Transaksi</button>
+        </div>
+
+        <div id="sectionHistoryTransaction" style="display: none;">
+            <p id="historyRoleSubtitle" class="history-subtitle"></p>
+
+            <div class="filter-row">
+                <strong>Pilih Tanggal:</strong>
+                <input type="date" id="filterDatePicker" class="form-control" style="width: 190px;">
+                <button type="button" class="btn btn-primary" onclick="fetchHistory(1)">Cari Data</button>
+            </div>
+
+            <table>
+                <thead>
+                    <tr>
+                        <th>No. Transaksi</th>
+                        <th>Tanggal &amp; Jam</th>
+                        <th>Kasir</th>
+                        <th>Jml Item</th>
+                        <th>Pembayaran</th>
+                        <th>Total Harga</th>
+                    </tr>
+                </thead>
+                <tbody id="historyTableBody"></tbody>
+            </table>
+
+            <div id="paginationButtons" class="pagination"></div>
+        </div>
+    </div>
+
+    <script src="js/config.js"></script>
+    <script>
+        const session = JSON.parse(sessionStorage.getItem("beemart_session") || "null");
+
+        if (!session || !session.token) {
+            window.location.replace("login.html");
+            throw new Error("Belum login");
+        }
+
+        let currentTab = "new";
+        let productList = [];
+        let selectedItem = null;
+        let cart = [];
+
+        function esc(v) {
+            return String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+        }
+
+        function formatRupiah(val) {
+            return "Rp " + Math.round(val).toLocaleString("id-ID");
+        }
+
+        function formatWeight(w) {
+            return parseFloat(w) + " Kg";
+        }
+
+        function formatDiscount(d) {
+            return parseFloat(d) + "%";
+        }
+
+        function formatDateTime(val) {
+            if (!val) return "-";
+            const d = new Date(val);
+            if (isNaN(d.getTime())) return val; 
+            const pad = n => String(n).padStart(2, "0");
+            return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+        }
+
+        function updateHeaderInfo() {
+            const el = document.getElementById("headerSessionInfo");
+            if (currentTab === "new") {
+                const now = new Date();
+                const tgl = `${now.getDate()}/${now.getMonth() + 1}/${now.getFullYear()}`;
+                const jam = [now.getHours(), now.getMinutes(), now.getSeconds()]
+                    .map(n => String(n).padStart(2, "0")).join(".");
+                const label = session.role === "Admin" ? "Admin" : "Kasir";
+                el.textContent = `${tgl}, ${jam} | ${label}: ${session.username}`;
+            } else {
+                el.innerHTML = `Role: <span class="role-highlight">${session.role}</span> | Login: ${session.username}`;
+            }
+        }
+        setInterval(updateHeaderInfo, 1000);
+        updateHeaderInfo();
+
+        function switchTab(tab) {
+            currentTab = tab;
+            document.getElementById("btnTabNew").classList.toggle("active", tab === "new");
+            document.getElementById("btnTabHistory").classList.toggle("active", tab === "history");
+
+            document.getElementById("sectionNewTransaction").style.display = tab === "new" ? "block" : "none";
+            document.getElementById("sectionHistoryTransaction").style.display = tab === "history" ? "block" : "none";
+
+            if (tab === "history") {
+                const sub = document.getElementById("historyRoleSubtitle");
+                if (session.role === "Admin") {
+                    sub.innerHTML = `Pencarian Data Transaksi <span>(Menampilkan Semua Kasir)</span>`;
+                } else {
+                    sub.innerHTML = `Pencarian Data Transaksi <span>(Hanya Kasir: ${session.username})</span>`;
+                }
+            }
+            updateHeaderInfo();
+        }
+
+        async function callApi(url, opts = {}) {
+            opts.headers = {
+                ...opts.headers,
+                "Authorization": `Bearer ${session.token}`,
+                "Content-Type": "application/json"
+            };
+            const res = await fetch(`${API_BASE}${url}`, opts);
+            if (res.status === 401) {
+                alert("Sesi habis, silakan login ulang");
+                logout();
+            }
+            return res;
+        }
+
+        async function initTransactionPage() {
+            try {
+                const invRes = await callApi("/transactions/next-invoice");
+                if (invRes.ok) {
+                    const invData = await invRes.json();
+                    document.getElementById("invoiceNoText").textContent = invData.invoiceNo;
+                }
+
+                const pmRes = await callApi("/transactions/payment-methods");
+                if (pmRes.ok) {
+                    const methods = await pmRes.json();
+                    const selectEl = document.getElementById("paymentMethodDropdown");
+                    selectEl.innerHTML = methods
+                        .map(m => `<option value="${m.idPaymentMethod}">${esc(m.methodName)}</option>`)
+                        .join("");
+                }
+            } catch (err) {
+                console.error("Error init page:", err);
+            }
+        }
+
+        document.getElementById("searchInput").addEventListener("keydown", async (e) => {
+            if (e.key === "Enter") {
+                e.preventDefault();
+                const q = e.target.value.trim();
+                const res = await callApi(`/products?search=${encodeURIComponent(q)}`);
+                if (!res.ok) {
+                    alert("Gagal mencari barang");
+                    return;
+                }
+                productList = await res.json();
+                renderSearchTable();
+            }
+        });
+
+        function renderSearchTable() {
+            const box = document.getElementById("searchTableContainer");
+            const tbody = document.getElementById("searchTableBody");
+            box.style.display = "block";
+
+            if (productList.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="6" class="text-center">Barang tidak ditemukan</td></tr>`;
+                return;
+            }
+
+            let html = "";
+            productList.forEach((p, idx) => {
+                html += `
+                    <tr>
+                        <td>${esc(p.name)}</td>
+                        <td>${formatWeight(p.weight)}</td>
+                        <td>${p.stock}</td>
+                        <td>${formatRupiah(p.price)}</td>
+                        <td>${formatDiscount(p.discount)}</td>
+                        <td class="text-center">
+                            <button type="button" class="btn-pilih" onclick="openProductDialog(${idx})">Pilih</button>
+                        </td>
+                    </tr>
+                `;
+            });
+            tbody.innerHTML = html;
+        }
+
+        function openProductDialog(idx) {
+            selectedItem = productList[idx];
+            document.getElementById("selectedProductDialog").style.display = "block";
+            document.getElementById("dialogProductName").textContent = selectedItem.name;
+            document.getElementById("dialogProductPrice").textContent = formatRupiah(selectedItem.price);
+            document.getElementById("dialogProductStock").textContent = selectedItem.stock;
+            document.getElementById("dialogQty").value = 1;
+        }
+
+        function addSelectedToCart() {
+            if (!selectedItem) return;
+
+            const qty = parseInt(document.getElementById("dialogQty").value);
+            if (!qty || qty <= 0) {
+                alert("Qty minimal 1");
+                return;
+            }
+
+            const exist = cart.find(x => x.idProduct === selectedItem.idProduct);
+            const newQty = (exist ? exist.qty : 0) + qty;
+
+            if (newQty > selectedItem.stock) {
+                alert("Jumlah barang yang dimasukkan melebihi sisa stok.");
+                return;
+            }
+
+            if (exist) {
+                exist.qty = newQty;
+                exist.subTotal = exist.qty * exist.price * (1 - exist.discount / 100);
+            } else {
+                cart.push({
+                    idProduct: selectedItem.idProduct,
+                    name: selectedItem.name,
+                    price: selectedItem.price,
+                    discount: selectedItem.discount,
+                    qty: qty,
+                    subTotal: qty * selectedItem.price * (1 - selectedItem.discount / 100)
+                });
+            }
+
+            document.getElementById("selectedProductDialog").style.display = "none";
+            renderCartTable();
+        }
+
+        function removeCartItem(idx) {
+            cart.splice(idx, 1);
+            renderCartTable();
+        }
+
+        function renderCartTable() {
+            const tbody = document.getElementById("cartTableBody");
+            let total = 0;
+            let rows = "";
+
+            cart.forEach((item, i) => {
+                total += item.subTotal;
+                rows += `
+                    <tr>
+                        <td>${esc(item.name)}</td>
+                        <td>${formatRupiah(item.price)}</td>
+                        <td>${formatDiscount(item.discount)}</td>
+                        <td>${item.qty}</td>
+                        <td>${formatRupiah(item.subTotal)}</td>
+                        <td class="text-center">
+                            <button type="button" class="btn btn-danger" onclick="removeCartItem(${i})">Hapus</button>
+                        </td>
+                    </tr>
+                `;
+            });
+
+            tbody.innerHTML = rows;
+            document.getElementById("grandTotalText").textContent = formatRupiah(total);
+        }
+
+        async function submitTransaction() {
+            if (cart.length === 0) {
+                alert("Keranjang belanja masih kosong!");
+                return;
+            }
+
+            const bodyData = {
+                idPaymentMethod: parseInt(document.getElementById("paymentMethodDropdown").value),
+                items: cart.map(x => ({ idProduct: x.idProduct, qty: x.qty }))
+            };
+
+            const res = await callApi("/transactions", {
+                method: "POST",
+                body: JSON.stringify(bodyData)
+            });
+
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                alert(data.message || "Gagal simpan transaksi");
+                return;
+            }
+
+            alert(`Transaksi berhasil! No Invoice: ${data.invoiceNo}`);
+
+            cart = [];
+            selectedItem = null;
+            productList = [];
+            document.getElementById("searchInput").value = "";
+            document.getElementById("searchTableContainer").style.display = "none";
+            document.getElementById("selectedProductDialog").style.display = "none";
+            document.getElementById("invoiceNoText").textContent = data.nextInvoiceNo;
+            renderCartTable();
+        }
+
+        async function fetchHistory(page = 1) {
+            const tgl = document.getElementById("filterDatePicker").value;
+            if (!tgl) {
+                alert("Silakan pilih tanggal transaksi terlebih dahulu.");
+                return;
+            }
+
+            const res = await callApi(`/transactions/history?date=${tgl}&page=${page}`);
+            const data = await res.json().catch(() => ({}));
+
+            if (!res.ok) {
+                alert(data.message || "Gagal ambil data history");
+                return;
+            }
+
+            const tbody = document.getElementById("historyTableBody");
+            if (!data.items || data.items.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="6" class="text-center">Tidak ada transaksi di tanggal ini</td></tr>`;
+            } else {
+                tbody.innerHTML = data.items.map(t => `
+                    <tr>
+                        <td>${t.invoiceNo}</td>
+                        <td>${formatDateTime(t.transactionDate)}</td>
+                        <td>${esc(t.cashierName)}</td>
+                        <td>${t.totalItems}</td>
+                        <td>${esc(t.paymentMethod)}</td>
+                        <td>${formatRupiah(t.totalPrice)}</td>
+                    </tr>
+                `).join("");
+            }
+
+            const pagEl = document.getElementById("paginationButtons");
+            let btnHtml = "";
+            for (let p = 1; p <= data.totalPages; p++) {
+                const isAct = p === data.page ? "active" : "";
+                btnHtml += `<button type="button" class="page-btn ${isAct}" onclick="fetchHistory(${p})">${p}</button>`;
+            }
+            pagEl.innerHTML = btnHtml;
+        }
+
+        function logout() {
+            sessionStorage.removeItem("beemart_session");
+            window.location.href = "login.html";
+        }
+
+        initTransactionPage();
+    </script>
+</body>
+</html>
